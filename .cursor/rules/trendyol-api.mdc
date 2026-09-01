@@ -1,0 +1,21 @@
+---
+description: Trendyol Partner API integration reference for stock sync
+alwaysApply: true
+---
+
+# Trendyol Partner API
+
+This project syncs **stock quantity only** with Trendyol marketplace. Never send `salePrice` or `listPrice`.
+
+**Official docs:** https://developers.trendyol.com
+
+- **Auth:** Basic `base64(API_KEY:API_SECRET)` from seller panel → Hesap Bilgilerim → Entegrasyon Bilgileri
+- **User-Agent:** `{sellerId} - SelfIntegration`
+- **Base URL:** `https://apigw.trendyol.com/integration`
+- **Push:** `POST /inventory/sellers/{sellerId}/products/price-and-inventory` with `{"items":[{"barcode","quantity"}]}` only. Never send prices. Do not repeat an identical body within 15 minutes.
+- **Pull:** `GET /product/sellers/{sellerId}/products/approved/inventory-and-price` — match by barcode
+- **Limits:** stay under 50 req / 10s / endpoint; from 14 Sep 2026 Inventory Write is 350 req/min on the 50k listing tier. See `docs/trendyol-api.md`.
+
+Local reference: `docs/trendyol-api.md`
+
+Do not invent Trendyol prices. Do not commit `.env`.

@@ -1,0 +1,214 @@
+import logging
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import async_session_factory
+from app.models import IdeaSoftPushOutbox, Variant
+from app.services.ideasoft_client import PushResult, sync_stock_to_ideasoft
+
+logger = logging.getLogger(__name__)
+
+_CLAIM_LEASE = timedelta(seconds=60)
+_MAX_IMMEDIATE_FLUSHES = 5
+_ERROR_MAX_LEN = 2000
+
+
+def retry_delay_seconds(attempts: int) -> int:
+    """15s, 30s, 60s, 120s, 240s, then cap at 5 minutes."""
+    return min(300, 15 * (2 ** max(0, attempts - 1)))
+
+
+async def ensure_ideasoft_push_outbox_table() -> None:
+    async with async_session_factory() as db:
+        await db.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS ideasoft_push_outbox (
+                    id SERIAL PRIMARY KEY,
+                    variant_code VARCHAR(50) NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    next_retry_at TIMESTAMPTZ NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                )
+                """
+            )
+        )
+        await db.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS "
+                "ix_ideasoft_push_outbox_variant_code "
+                "ON ideasoft_push_outbox (variant_code)"
+            )
+        )
+        await db.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS "
+                "ix_ideasoft_push_outbox_next_retry_at "
+                "ON ideasoft_push_outbox (next_retry_at)"
+            )
+        )
+        await db.commit()
+
+
+async def enqueue_ideasoft_push(db: AsyncSession, variant_code: str) -> None:
+    """Upsert a pending push in the caller's transaction (with the stock change)."""
+    now = datetime.now(UTC)
+    stmt = (
+        insert(IdeaSoftPushOutbox)
+        .values(
+            variant_code=variant_code,
+            attempts=0,
+            last_error=None,
+            next_retry_at=now,
+        )
+        .on_conflict_do_update(
+            index_elements=["variant_code"],
+            set_={
+                "attempts": 0,
+                "last_error": None,
+                "next_retry_at": now,
+                "updated_at": now,
+            },
+        )
+    )
+    await db.execute(stmt)
+
+
+async def pending_variant_codes(db: AsyncSession) -> set[str]:
+    result = await db.execute(select(IdeaSoftPushOutbox.variant_code))
+    return set(result.scalars().all())
+
+
+async def process_variant_push(variant_code: str) -> None:
+    try:
+        codes = await _claim_due(variant_code=variant_code, limit=1)
+        if not codes:
+            return
+        await _flush_variant(variant_code)
+    except Exception:
+        logger.exception("IdeaSoft immediate push failed sku=%s", variant_code)
+
+
+async def process_due_outbox(limit: int = 25) -> int:
+    codes = await _claim_due(limit=limit)
+    processed = 0
+    for variant_code in codes:
+        try:
+            await _flush_variant(variant_code)
+            processed += 1
+        except Exception:
+            logger.exception("IdeaSoft outbox flush failed sku=%s", variant_code)
+    return processed
+
+
+async def _claim_due(
+    *, variant_code: str | None = None, limit: int = 25
+) -> list[str]:
+    now = datetime.now(UTC)
+    async with async_session_factory() as db:
+        async with db.begin():
+            stmt = select(IdeaSoftPushOutbox).where(
+                IdeaSoftPushOutbox.next_retry_at <= now
+            )
+            if variant_code is not None:
+                stmt = stmt.where(IdeaSoftPushOutbox.variant_code == variant_code)
+            stmt = (
+                stmt.order_by(IdeaSoftPushOutbox.next_retry_at)
+                .limit(limit)
+                .with_for_update(skip_locked=True)
+            )
+            rows = list((await db.execute(stmt)).scalars())
+            claimed: list[str] = []
+            for row in rows:
+                row.next_retry_at = now + _CLAIM_LEASE
+                row.updated_at = now
+                claimed.append(row.variant_code)
+            return claimed
+
+
+async def _flush_variant(variant_code: str) -> None:
+    for _ in range(_MAX_IMMEDIATE_FLUSHES):
+        result = await sync_stock_to_ideasoft(variant_code)
+        should_stop = await _ack_outbox(variant_code, result)
+        if should_stop:
+            return
+    logger.warning(
+        "IdeaSoft outbox still dirty after %s immediate pushes sku=%s",
+        _MAX_IMMEDIATE_FLUSHES,
+        variant_code,
+    )
+
+
+async def _ack_outbox(variant_code: str, result: PushResult) -> bool:
+    """
+    Persist push outcome.
+
+    Returns True when the caller should stop (acked, missing, or backed off).
+    Returns False when local stock moved during the push and should be retried now.
+    """
+    now = datetime.now(UTC)
+    async with async_session_factory() as db:
+        async with db.begin():
+            row = (
+                await db.execute(
+                    select(IdeaSoftPushOutbox)
+                    .where(IdeaSoftPushOutbox.variant_code == variant_code)
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                return True
+
+            variant = (
+                await db.execute(
+                    select(Variant)
+                    .where(Variant.variant_code == variant_code)
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+
+            if variant is None:
+                await db.delete(row)
+                logger.warning(
+                    "IdeaSoft outbox dropped; local variant missing sku=%s",
+                    variant_code,
+                )
+                return True
+
+            if result.ok and variant.stock_amount == result.amount_pushed:
+                variant.ideasoft_stock_amount = result.amount_pushed
+                await db.delete(row)
+                return True
+
+            if result.ok:
+                row.next_retry_at = now
+                row.updated_at = now
+                row.last_error = None
+                logger.info(
+                    "IdeaSoft outbox local moved during push sku=%s "
+                    "pushed=%s local=%s; will push again",
+                    variant_code,
+                    result.amount_pushed,
+                    variant.stock_amount,
+                )
+                return False
+
+            row.attempts += 1
+            row.last_error = (result.error or "unknown error")[:_ERROR_MAX_LEN]
+            delay = retry_delay_seconds(row.attempts)
+            row.next_retry_at = now + timedelta(seconds=delay)
+            row.updated_at = now
+            logger.error(
+                "IdeaSoft outbox retry scheduled sku=%s attempts=%s "
+                "in %ss error=%s",
+                variant_code,
+                row.attempts,
+                delay,
+                row.last_error,
+            )
+            return True

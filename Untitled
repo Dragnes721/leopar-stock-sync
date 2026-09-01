@@ -1,0 +1,3 @@
+git remote add origin https://github.com/Dragnes721/leopar-stock-sync.git
+git branch -M main
+git push -u origin main

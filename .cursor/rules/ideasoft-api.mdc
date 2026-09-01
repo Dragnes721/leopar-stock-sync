@@ -1,0 +1,22 @@
+---
+description: IdeaSoft API integration reference for stock sync
+alwaysApply: true
+---
+
+# IdeaSoft API
+
+This project integrates with IdeaSoft e-commerce via their REST API.
+
+**Official docs:** https://apidoc.ideasoft.dev/
+
+- **Admin API** — products, orders, customers, stock management
+- **Store API** — storefront endpoints
+- **Webhooks** — event notifications
+
+**Auth:** OAuth 2.0 (Client ID + Client Secret from store admin → Entegrasyonlar → API)
+
+**Base URL:** `https://{store-domain}/api/rest`
+
+Local reference: `docs/ideasoft-api.md`
+
+When implementing API calls, consult the official documentation for exact endpoint paths, request/response schemas, and pagination.

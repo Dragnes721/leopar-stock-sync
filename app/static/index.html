@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Leopar Kasa</title>
+    <link rel="icon" href="/static/logo.png?v=2" type="image/png" />
+    <link rel="stylesheet" href="/static/css/pos.css?v=10" />
+  </head>
+  <body class="is-locked">
+    <header class="topbar">
+      <img
+        class="brand-logo"
+        src="/static/logo.png?v=2"
+        alt="Leopar by Bronzeface"
+      />
+      <nav class="nav">
+        <a class="nav-link is-active" href="/">Kasa</a>
+        <a class="nav-link" href="/rapor">Rapor</a>
+        <div class="nav-notify" id="nav-notify" hidden>
+          <button type="button" id="nav-alert" class="nav-alert" aria-label="Yeni sipariş bildirimi">
+            <span id="nav-alert-count">0</span>
+            <span>yeni</span>
+          </button>
+          <div id="nav-alert-panel" class="nav-alert-panel" hidden></div>
+        </div>
+      </nav>
+    </header>
+
+    <main class="shell">
+      <section id="gate" class="panel gate">
+        <form id="gate-form" class="stack">
+          <label class="field">
+            <span>Kasa anahtarı</span>
+            <input
+              id="api-key"
+              type="password"
+              name="api-key"
+              autocomplete="current-password"
+              required
+              minlength="16"
+            />
+          </label>
+          <button class="btn btn-primary" type="submit">Giriş</button>
+          <p id="gate-error" class="flash flash-error" hidden></p>
+        </form>
+      </section>
+
+      <section id="pos" hidden>
+        <form id="scan-form" class="panel scan">
+          <label class="field">
+            <span>Barkod</span>
+            <input
+              id="barcode"
+              name="barcode"
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              placeholder="Okutun veya yazıp Enter’a basın"
+              maxlength="50"
+            />
+          </label>
+          <button class="btn btn-primary" type="submit">Ürünü getir</button>
+        </form>
+
+        <p id="notice" class="flash" hidden></p>
+
+        <article id="empty" class="panel empty">
+          <p>Barkodu okutunca ürün adı, beden, renk ve stok burada görünür.</p>
+        </article>
+
+        <article id="product" class="product" hidden>
+          <section class="panel card">
+            <p class="eyebrow" id="product-brand"></p>
+            <h2 id="product-name"></h2>
+            <dl class="meta">
+              <div>
+                <dt>Renk</dt>
+                <dd id="product-color"></dd>
+              </div>
+              <div>
+                <dt>Beden</dt>
+                <dd id="product-size"></dd>
+              </div>
+              <div>
+                <dt>Stok</dt>
+                <dd id="product-stock"></dd>
+              </div>
+            </dl>
+            <p class="price">
+              <span id="product-sale"></span>
+              <s id="product-list" hidden></s>
+            </p>
+            <p class="sku">
+              <span id="product-barcode"></span>
+              ·
+              <span id="product-code"></span>
+            </p>
+            <div class="actions">
+              <button id="btn-sale" class="btn btn-primary" type="button">Satış</button>
+              <button id="btn-return" class="btn btn-secondary" type="button">İade</button>
+            </div>
+          </section>
+
+          <section class="panel family">
+            <div class="family-head">
+              <h3>Tüm renk ve bedenler</h3>
+              <button id="btn-save-family" class="btn btn-secondary" type="button">
+                Stokları kaydet
+              </button>
+            </div>
+            <div id="family-body" class="family-body"></div>
+          </section>
+        </article>
+      </section>
+    </main>
+
+    <div id="order-toasts" class="order-toasts" aria-live="polite"></div>
+    <script src="/static/js/order-alerts.js?v=5"></script>
+    <script src="/static/js/pos.js?v=7"></script>
+  </body>
+</html>
