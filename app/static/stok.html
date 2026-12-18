@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Leopar Stok</title>
+    <link rel="icon" href="/static/logo.png?v=2" type="image/png" />
+    <link rel="stylesheet" href="/static/css/pos.css?v=33" />
+    <script>
+      (function () {
+        var params = new URLSearchParams(location.search);
+        var fromUrl = params.get("api-key") || params.get("key");
+        if (fromUrl) {
+          localStorage.setItem("leopar.pos.apiKey", fromUrl);
+          params.delete("api-key");
+          params.delete("key");
+          history.replaceState({}, "", location.pathname + (params.toString() ? "?" + params : ""));
+        }
+        var key =
+          localStorage.getItem("leopar.pos.apiKey") ||
+          sessionStorage.getItem("leopar.pos.apiKey");
+        if (!key) location.replace("/");
+      })();
+    </script>
+  </head>
+  <body class="stok-page">
+    <header class="topbar">
+      <img class="brand-logo" src="/static/logo.png?v=2" alt="Leopar by Bronzeface" />
+      <nav class="nav">
+        <a class="nav-link" href="/">Kasa</a>
+        <a class="nav-link is-active" href="/stok">Stok</a>
+        <a class="nav-link" href="/rapor">Rapor</a>
+        <a class="nav-link" href="/etiket">Etiket</a>
+        <div class="nav-notify" id="nav-notify" hidden>
+          <button type="button" id="nav-alert" class="nav-alert" aria-label="Yeni sipariş bildirimi">
+            <span id="nav-alert-count">0</span>
+            <span>yeni</span>
+          </button>
+          <div id="nav-alert-panel" class="nav-alert-panel" hidden></div>
+        </div>
+      </nav>
+    </header>
+
+    <main class="shell etiket-shell">
+      <div id="sync-banner" class="sync-banner" hidden>
+        <div class="sync-banner-main">
+          <p id="sync-banner-text"></p>
+          <div class="sync-banner-actions">
+            <button id="btn-sync-detail" class="btn btn-secondary" type="button">Detay</button>
+            <button id="btn-sync-retry" class="btn btn-primary" type="button">Tekrar Dene</button>
+          </div>
+        </div>
+        <div id="sync-detail" class="sync-detail" hidden></div>
+      </div>
+
+      <form id="stok-scan-form" class="panel scan etiket-scan">
+        <label class="field">
+          <span>Barkod ile ürün seç</span>
+          <input
+            id="stok-barcode"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            placeholder="Okutunca ürün açılır"
+            maxlength="50"
+          />
+        </label>
+        <button class="btn btn-primary" type="submit">Getir</button>
+      </form>
+
+      <p id="stok-notice" class="flash" hidden></p>
+
+      <section class="panel catalog-panel">
+        <div class="stok-filters">
+          <label class="field stok-search">
+            <span>Ürün ara</span>
+            <input id="catalog-q" type="search" placeholder="Ad, marka, stok kodu veya barkod" maxlength="80" />
+          </label>
+          <label class="field">
+            <span>Stok</span>
+            <select id="stock-filter">
+              <option value="all">Tümü</option>
+              <option value="in">Stokta var</option>
+              <option value="out">Tükendi</option>
+            </select>
+          </label>
+        </div>
+        <div id="catalog-list" class="catalog-list"></div>
+        <div id="catalog-product" class="catalog-product" hidden></div>
+      </section>
+    </main>
+
+    <div id="order-toasts" class="order-toasts" aria-live="polite"></div>
+    <script src="/static/js/order-alerts.js?v=5"></script>
+    <script src="/static/js/stok.js?v=1"></script>
+  </body>
+</html>

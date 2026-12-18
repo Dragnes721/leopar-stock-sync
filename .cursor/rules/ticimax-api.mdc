@@ -1,0 +1,33 @@
+---
+description: Ticimax SOAP integration for stock, orders, and label prices
+alwaysApply: true
+---
+
+# Ticimax Partner SOAP
+
+This project syncs POS stock with **Ticimax SOAP** via `EcommerceProvider` / `TicimaxProvider`. IdeaSoft REST has been removed; historical `sale_events.channel="ideasoft"` rows remain for reports.
+
+**WSDL (from env, never hardcoded):**
+
+- `https://{TICIMAX_DOMAIN}/Servis/UrunServis.svc?wsdl`
+- `https://{TICIMAX_DOMAIN}/Servis/SiparisServis.svc?wsdl`
+
+**Auth:** `TICIMAX_UYE_KODU` on every call.
+
+**Client:** `zeep.AsyncClient` + `httpx.AsyncClient` `AsyncTransport` + `zeep.cache.SqliteCache`. Never `zeep.Client`. Singleton in FastAPI lifespan; `aclose` on shutdown.
+
+**Stock push:** quantity only via `VaryasyonGuncelle` + `StokAdediGuncelle=true`. Never send `SatisFiyati` / `IndirimliFiyati` on push.
+
+Local reference: `docs/ticimax-api.md`
+
+## Locked rules
+
+- Match by normalized **barcode** only. Skip + log missing barcodes. `max(0, stock)` on push.
+- **Orders vs pull:** deducting a Ticimax order from local stock must also decrement `variants.ticimax_stock_amount` in the **same transaction**.
+- **Alembic 009:** do not copy IdeaSoft stock into `ticimax_stock_amount`. NULL until first pull. Add `ticimax_variation_id` and `products.ticimax_product_card_id`.
+- **First-seen baseline:** if `ticimax_stock_amount IS NULL`, write Ticimax `StokAdedi` to **both** `stock_amount` and `ticimax_stock_amount`. No delta on that first sighting. Later pulls use delta.
+- **UPSERT / duplicate guard:** unknown barcodes create `products` + `variants`, but if any sibling barcode (or SKU/`stock_code`) already exists, link `ticimax_product_card_id` to that product — do not split one shoe across two product cards.
+- **Price sync:** every `stock_pull` writes Ticimax `list_price` / `sale_price` onto `variants` (etiket reads DB; no live SOAP per select).
+- **Outbox:** `ecommerce_push_outbox` uses attempts + exponential backoff; after max attempts mark `status=dead` so one barcode cannot block the queue.
+- **push_stock:** use `variants.ticimax_variation_id` when set; `SelectVaryasyon` by barcode only if NULL, then persist the ID.
+- Trendyol remains quantity-only. Do not commit `.env`.

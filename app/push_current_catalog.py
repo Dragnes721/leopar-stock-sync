@@ -1,4 +1,4 @@
-"""One-time push of current local stock to IdeaSoft and Trendyol."""
+"""One-time push of current local stock to Ticimax and Trendyol."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.database import async_session_factory
 from app.models import Variant
-from app.services.auth_manager import IdeaSoftAuthManager
-from app.services.ideasoft_client import _HTTP_TIMEOUT, _as_product_list
+from app.providers.runtime import get_ecommerce_provider, set_ecommerce_provider
+from app.providers.ticimax import TicimaxProvider
 from app.services.trendyol_client import (
     _MAX_SELLABLE_STOCK,
     _PAGE_SIZE,
@@ -26,13 +26,7 @@ from app.services.trendyol_client import (
 
 _REPORT_DIR = Path(__file__).resolve().parent.parent / "reports"
 _TY_BATCH_SIZE = 1000
-
-
-@dataclass
-class RemoteIdeaSoft:
-    product_id: int
-    barcode: str
-    stock: int
+_HTTP_TIMEOUT = 30.0
 
 
 @dataclass
@@ -44,58 +38,14 @@ class RemoteTrendyol:
 
 @dataclass
 class SyncReport:
-    ideasoft_stock_ok: int = 0
-    ideasoft_barcode_updated: list[str] = field(default_factory=list)
-    ideasoft_missing: list[str] = field(default_factory=list)
-    ideasoft_failed: list[str] = field(default_factory=list)
+    ticimax_stock_ok: int = 0
+    ticimax_missing: list[str] = field(default_factory=list)
+    ticimax_failed: list[str] = field(default_factory=list)
     trendyol_stock_ok: int = 0
     trendyol_unmatched_local: list[str] = field(default_factory=list)
     trendyol_barcode_locked: list[str] = field(default_factory=list)
     trendyol_failed: list[str] = field(default_factory=list)
     trendyol_only: list[str] = field(default_factory=list)
-
-
-async def fetch_ideasoft_index() -> dict[str, RemoteIdeaSoft]:
-    settings = get_settings()
-    async with async_session_factory() as db:
-        access_token = await IdeaSoftAuthManager(settings).get_valid_token(db)
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-    }
-    base_url = settings.ideasoft_api_base_url.rstrip("/")
-    by_sku: dict[str, RemoteIdeaSoft] = {}
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-        page = 1
-        while True:
-            response = await client.get(
-                f"{base_url}/products",
-                headers=headers,
-                params={"page": page, "limit": 100},
-            )
-            if response.is_error:
-                raise RuntimeError(
-                    f"IdeaSoft list HTTP {response.status_code}: {response.text}"
-                )
-            items = _as_product_list(response.json())
-            if not items:
-                break
-            for item in items:
-                if item.get("id") is None:
-                    continue
-                sku = str(item.get("sku") or item.get("stockCode") or "").strip()
-                if not sku:
-                    continue
-                by_sku[sku] = RemoteIdeaSoft(
-                    product_id=int(item["id"]),
-                    barcode=str(item.get("barcode") or "").strip(),
-                    stock=_stock_int(item.get("stockAmount")),
-                )
-            if len(items) < 100:
-                break
-            page += 1
-    return by_sku
 
 
 async def fetch_trendyol_index() -> dict[str, RemoteTrendyol]:
@@ -149,89 +99,56 @@ async def fetch_trendyol_index() -> dict[str, RemoteTrendyol]:
     return by_barcode
 
 
-async def push_ideasoft(
-    variants: list[Variant],
-    remote: dict[str, RemoteIdeaSoft],
-    report: SyncReport,
-) -> None:
-    settings = get_settings()
-    async with async_session_factory() as db:
-        access_token = await IdeaSoftAuthManager(settings).get_valid_token(db)
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-    }
-    base_url = settings.ideasoft_api_base_url.rstrip("/")
-    updated_skus: list[str] = []
-    timeout = httpx.Timeout(60.0)
+async def push_ticimax(variants: list[Variant], report: SyncReport) -> None:
+    provider = get_ecommerce_provider()
+    if provider is None:
+        report.ticimax_failed.append("Ticimax provider not ready")
+        return
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        for index, variant in enumerate(variants, start=1):
-            found = remote.get(variant.variant_code)
-            if found is None:
-                report.ideasoft_missing.append(
-                    f"{variant.variant_code}  barkod={variant.barcode}"
-                )
-                continue
-            body = {
-                "sku": variant.variant_code,
-                "barcode": variant.barcode,
-                "stockAmount": variant.stock_amount,
-            }
-            response = None
-            last_error = ""
-            for _attempt in range(4):
-                try:
-                    response = await client.put(
-                        f"{base_url}/products/{found.product_id}",
-                        headers=headers,
-                        json=body,
-                    )
-                    break
-                except (httpx.TimeoutException, httpx.TransportError) as exc:
-                    last_error = str(exc)
-                    await asyncio.sleep(1.5 * (_attempt + 1))
-            if response is None:
-                report.ideasoft_failed.append(
-                    f"{variant.variant_code}  timeout {last_error[:120]}"
-                )
-                continue
-            if response.is_error:
-                report.ideasoft_failed.append(
-                    f"{variant.variant_code}  HTTP {response.status_code} "
-                    f"{response.text[:180]}"
-                )
-                continue
-            report.ideasoft_stock_ok += 1
-            updated_skus.append(variant.variant_code)
-            if found.barcode != variant.barcode:
-                report.ideasoft_barcode_updated.append(
-                    f"{variant.variant_code}  {found.barcode} → {variant.barcode}"
-                )
-            if len(updated_skus) >= 25:
-                await _ack_ideasoft(updated_skus, variants)
-                updated_skus = []
-            if index % 100 == 0:
-                print(f"IdeaSoft {index}/{len(variants)}", flush=True)
-
-    if updated_skus:
-        await _ack_ideasoft(updated_skus, variants)
-
-
-async def _ack_ideasoft(updated_skus: list[str], variants: list[Variant]) -> None:
-    qty = {row.variant_code: row.stock_amount for row in variants}
-    async with async_session_factory() as db:
-        async with db.begin():
-            rows = list(
-                (
-                    await db.execute(
-                        select(Variant).where(Variant.variant_code.in_(updated_skus))
-                    )
-                ).scalars()
+    updated: list[tuple[str, int]] = []
+    for index, variant in enumerate(variants, start=1):
+        try:
+            resolved_id = await provider.push_stock(
+                variant.barcode,
+                max(0, int(variant.stock_amount)),
+                variation_id=variant.ticimax_variation_id,
             )
-            for row in rows:
-                row.ideasoft_stock_amount = qty.get(row.variant_code, row.stock_amount)
+            updated.append((variant.barcode, max(0, int(variant.stock_amount))))
+            report.ticimax_stock_ok += 1
+            if resolved_id is not None and variant.ticimax_variation_id is None:
+                async with async_session_factory() as db:
+                    async with db.begin():
+                        row = (
+                            await db.execute(
+                                select(Variant).where(Variant.id == variant.id)
+                            )
+                        ).scalar_one_or_none()
+                        if row is not None:
+                            row.ticimax_variation_id = int(resolved_id)
+        except LookupError:
+            report.ticimax_missing.append(
+                f"{variant.variant_code}  barkod={variant.barcode}"
+            )
+        except Exception as exc:
+            report.ticimax_failed.append(
+                f"{variant.variant_code}  {str(exc)[:180]}"
+            )
+        if index % 100 == 0:
+            print(f"Ticimax {index}/{len(variants)}", flush=True)
+
+    if updated:
+        qty = {barcode: stock for barcode, stock in updated}
+        async with async_session_factory() as db:
+            async with db.begin():
+                rows = list(
+                    (
+                        await db.execute(
+                            select(Variant).where(Variant.barcode.in_(qty.keys()))
+                        )
+                    ).scalars()
+                )
+                for row in rows:
+                    row.ticimax_stock_amount = qty.get(row.barcode, row.stock_amount)
 
 
 async def _poll_trendyol_batch(
@@ -378,14 +295,13 @@ def write_report(report: SyncReport) -> Path:
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     path = _REPORT_DIR / f"full-sync-{stamp}.txt"
     lines = [
-        "Leopar tam stok / barkod senkronu",
+        "Leopar tam stok senkronu",
         f"Zaman (UTC): {stamp}",
         "",
-        "=== IdeaSoft (site) ===",
-        f"Stok güncellenen: {report.ideasoft_stock_ok}",
-        f"Barkod güncellenen: {len(report.ideasoft_barcode_updated)}",
-        f"Sitede SKU yok: {len(report.ideasoft_missing)}",
-        f"Hata: {len(report.ideasoft_failed)}",
+        "=== Ticimax (site) ===",
+        f"Stok güncellenen: {report.ticimax_stock_ok}",
+        f"Sitede barkod yok: {len(report.ticimax_missing)}",
+        f"Hata: {len(report.ticimax_failed)}",
         "",
         "=== Trendyol ===",
         f"Stok giden (eşleşen barkod): {report.trendyol_stock_ok}",
@@ -404,9 +320,8 @@ def write_report(report: SyncReport) -> Path:
             lines.extend(rows)
         lines.append("")
 
-    section("IdeaSoft barkod güncellemeleri", report.ideasoft_barcode_updated)
-    section("IdeaSoft'ta bulunamayan SKU", report.ideasoft_missing)
-    section("IdeaSoft hataları", report.ideasoft_failed)
+    section("Ticimax'ta bulunamayan barkodlar", report.ticimax_missing)
+    section("Ticimax hataları", report.ticimax_failed)
     section("Trendyol barkodu değiştirilemeyenler", report.trendyol_barcode_locked)
     section("Trendyol'da olmayan yerel barkodlar", report.trendyol_unmatched_local)
     section("Yerelde olmayan Trendyol barkodları", report.trendyol_only)
@@ -416,14 +331,28 @@ def write_report(report: SyncReport) -> Path:
 
 
 async def run() -> Path:
-    async with async_session_factory() as db:
-        variants = list((await db.execute(select(Variant))).scalars())
-    report = SyncReport()
-    ideasoft = await fetch_ideasoft_index()
-    trendyol = await fetch_trendyol_index()
-    await push_ideasoft(variants, ideasoft, report)
-    await push_trendyol(variants, trendyol, report)
-    return write_report(report)
+    settings = get_settings()
+    provider = TicimaxProvider(settings)
+    started = False
+    if settings.ticimax_enabled:
+        await provider.start()
+        set_ecommerce_provider(provider)
+        started = True
+    try:
+        async with async_session_factory() as db:
+            variants = list((await db.execute(select(Variant))).scalars())
+        report = SyncReport()
+        if started:
+            await push_ticimax(variants, report)
+        else:
+            report.ticimax_failed.append("Ticimax API tanımlı değil")
+        trendyol = await fetch_trendyol_index()
+        await push_trendyol(variants, trendyol, report)
+        return write_report(report)
+    finally:
+        set_ecommerce_provider(None)
+        if started:
+            await provider.aclose()
 
 
 if __name__ == "__main__":

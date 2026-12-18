@@ -1,4 +1,11 @@
 .env
+.cache/
+backups/
+*.dump
+logs/
+Tüm-ürünler.xlsx
+*.xlsx
+!docs/**/*.xlsx
 __pycache__/
 *.py[cod]
 *$py.class

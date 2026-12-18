@@ -13,7 +13,7 @@ logging.basicConfig(
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser(description="Import IdeaSoft catalog Excel into PostgreSQL.")
+    parser = argparse.ArgumentParser(description="Import catalog Excel into PostgreSQL.")
     parser.add_argument(
         "path",
         nargs="?",

@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import async_session_factory
 from app.models import TrendyolPushOutbox, Variant
-from app.services.ideasoft_client import PushResult
+from app.services.push_result import PushResult
 from app.services.trendyol_client import sync_stock_to_trendyol
 
 logger = logging.getLogger(__name__)

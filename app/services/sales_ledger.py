@@ -13,7 +13,8 @@ from app.services.pos_display import prices_for_product
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 CHANNEL_STORE = "magaza"
-CHANNEL_SITE = "ideasoft"
+CHANNEL_SITE = "ticimax"
+CHANNEL_SITE_LEGACY = "ideasoft"
 CHANNEL_TRENDYOL = "trendyol"
 KIND_SALE = "sale"
 KIND_RETURN = "return"
@@ -146,6 +147,8 @@ async def record_pos_movement(
     quantity: int,
     *,
     kind: str,
+    order_ref: str | None = "kasa",
+    unit_price: Decimal | None = None,
 ) -> None:
     _list_price, sale_price, _discount = prices_for_product(product)
     await record_event(
@@ -160,8 +163,8 @@ async def record_pos_movement(
         size=variant.size,
         color=variant.color,
         quantity=quantity,
-        unit_price=sale_price,
-        order_ref="kasa",
+        unit_price=sale_price if unit_price is None else unit_price,
+        order_ref=order_ref,
     )
 
 

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.database import async_session_factory
 from app.models import Variant
-from app.services.ideasoft_client import PushResult
+from app.services.push_result import PushResult
 
 logger = logging.getLogger(__name__)
 

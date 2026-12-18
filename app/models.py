@@ -43,12 +43,7 @@ class OAuthToken(Base):
 
 
 class Product(Base):
-    """
-    Ana ürün (parent).
-
-    IdeaSoft'ta rootProductStockCode = 0 olan kayıtlar buraya map edilir.
-    Alt varyantlar (numara/renk) Variant tablosunda tutulur.
-    """
+    """Ana ürün (parent). Alt varyantlar (numara/renk) Variant tablosunda tutulur."""
 
     __tablename__ = "products"
 
@@ -68,6 +63,8 @@ class Product(Base):
         nullable=False,
         default=False,
     )
+    image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    ticimax_product_card_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -88,16 +85,12 @@ class Product(Base):
 
     __table_args__ = (
         Index("ix_products_stock_code", "stock_code", unique=True),
+        Index("ix_products_ticimax_product_card_id", "ticimax_product_card_id", unique=True),
     )
 
 
 class Variant(Base):
-    """
-    Varyant / stok birimi.
-
-    IdeaSoft'ta rootProductStockCode = ANA_URUN_KODU olan kayıtlar buraya map edilir.
-    Kasa barkod okutmaları ve stok güncellemeleri (FOR UPDATE) bu tabloda döner.
-    """
+    """Varyant / stok birimi. Kasa barkod ve stok güncellemeleri (FOR UPDATE) burada."""
 
     __tablename__ = "variants"
 
@@ -112,7 +105,11 @@ class Variant(Base):
     color: Mapped[str] = mapped_column(String(100), nullable=False)
     stock_amount: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     ideasoft_stock_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ticimax_stock_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ticimax_variation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     trendyol_stock_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    list_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    sale_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -131,22 +128,25 @@ class Variant(Base):
         Index("ix_variants_product_id", "product_id"),
         Index("ix_variants_variant_code", "variant_code", unique=True),
         Index("ix_variants_barcode", "barcode", unique=True),
+        Index("ix_variants_ticimax_variation_id", "ticimax_variation_id"),
     )
 
 
-class IdeaSoftPushOutbox(Base):
+class EcommercePushOutbox(Base):
     """
-    Pending local → IdeaSoft stock pushes.
+    Pending local → Ticimax stock pushes (quantity only).
 
-    One row per variant_code. POS commits the local change and this row
-    in the same transaction; a background worker retries until IdeaSoft
-    accepts the current local stock_amount.
+    One row per normalized barcode. POS commits the local change and this row
+    in the same transaction; a background worker retries until Ticimax accepts
+    the current local stock_amount. Successful push also writes
+    variants.ticimax_stock_amount = pushed_qty (echo / double-drop guard).
     """
 
-    __tablename__ = "ideasoft_push_outbox"
+    __tablename__ = "ecommerce_push_outbox"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    variant_code: Mapped[str] = mapped_column(String(50), nullable=False)
+    barcode: Mapped[str] = mapped_column(String(50), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     next_retry_at: Mapped[datetime] = mapped_column(
@@ -166,8 +166,9 @@ class IdeaSoftPushOutbox(Base):
     )
 
     __table_args__ = (
-        Index("ix_ideasoft_push_outbox_variant_code", "variant_code", unique=True),
-        Index("ix_ideasoft_push_outbox_next_retry_at", "next_retry_at"),
+        Index("ix_ecommerce_push_outbox_barcode", "barcode", unique=True),
+        Index("ix_ecommerce_push_outbox_next_retry_at", "next_retry_at"),
+        Index("ix_ecommerce_push_outbox_status_retry", "status", "next_retry_at"),
     )
 
 
@@ -208,8 +209,37 @@ class TrendyolPushOutbox(Base):
     )
 
 
+class StockAdjustment(Base):
+    """Manual POS stock correction audit (never mixed into sale_events reports)."""
+
+    __tablename__ = "stock_adjustments"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    variant_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    barcode: Mapped[str] = mapped_column(String(50), nullable=False)
+    variant_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    product_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    product_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    size: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    color: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    old_stock: Mapped[int] = mapped_column(Integer, nullable=False)
+    new_stock: Mapped[int] = mapped_column(Integer, nullable=False)
+    delta: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        Index("ix_stock_adjustments_created_at", "created_at"),
+        Index("ix_stock_adjustments_variant_id", "variant_id"),
+        Index("ix_stock_adjustments_product_id", "product_id"),
+    )
+
+
 class SaleEvent(Base):
-    """One sold or returned line, from store / IdeaSoft / Trendyol."""
+    """One sold or returned line (magaza / ticimax / ideasoft legacy / trendyol)."""
 
     __tablename__ = "sale_events"
 

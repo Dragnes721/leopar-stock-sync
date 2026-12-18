@@ -2,6 +2,7 @@
   const CHANNEL_LABEL = {
     magaza: "Mağaza",
     ideasoft: "Web site",
+    ticimax: "Web site",
     trendyol: "Trendyol",
   };
 

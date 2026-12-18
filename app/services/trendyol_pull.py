@@ -6,8 +6,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import async_session_factory
 from app.models import Variant
-from app.services.ideasoft_outbox import enqueue_ideasoft_push, process_due_outbox
-from app.services.stock_pull import PullStats
+from app.services.ecommerce_outbox import (
+    enqueue_ecommerce_push,
+    process_due_ecommerce_outbox,
+)
+from app.services.pull_stats import PullStats
 from app.services.trendyol_client import fetch_trendyol_stock_by_barcode
 from app.services.trendyol_outbox import pending_trendyol_variant_codes
 
@@ -22,8 +25,8 @@ async def apply_trendyol_stock_deltas(
     """
     Apply Trendyol quantity changes as deltas.
 
-    Marketplace sale → Trendyol stock drops → local decreases, then IdeaSoft.
-    Return / cancel → Trendyol stock rises → local increases, then IdeaSoft.
+    Marketplace sale → Trendyol stock drops → local decreases, then site push.
+    Return / cancel → Trendyol stock rises → local increases, then site push.
     First sighting only records the baseline so catalog import is not a fake sale.
     """
     stats = PullStats(remote_skus=len(remote_by_barcode))
@@ -59,7 +62,7 @@ async def apply_trendyol_stock_deltas(
         variant.stock_amount = max(0, variant.stock_amount + delta)
         variant.trendyol_stock_amount = remote
         stats.applied += 1
-        await enqueue_ideasoft_push(db, variant.variant_code)
+        await enqueue_ecommerce_push(db, variant.barcode)
         logger.info(
             "Trendyol inbound delta sku=%s barcode=%s delta=%s local %s→%s trendyol=%s",
             variant.variant_code,
@@ -80,7 +83,7 @@ async def pull_trendyol_stock() -> PullStats:
             async with db.begin():
                 stats = await apply_trendyol_stock_deltas(db, remote_by_barcode)
         if stats.applied:
-            await process_due_outbox()
+            await process_due_ecommerce_outbox()
         return stats
 
 

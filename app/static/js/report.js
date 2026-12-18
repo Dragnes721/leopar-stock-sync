@@ -12,6 +12,7 @@ const btnLoad = document.getElementById("btn-load");
 const CHANNEL_LABEL = {
   magaza: "Mağaza",
   ideasoft: "Web site",
+  ticimax: "Web site",
   trendyol: "Trendyol",
 };
 
@@ -132,7 +133,7 @@ function render(report) {
   if (kpis) {
     kpis.innerHTML = [
       kpiCard("Mağaza", ch.magaza || { quantity: 0, revenue: 0 }),
-      kpiCard("Web site", ch.ideasoft || { quantity: 0, revenue: 0 }),
+      kpiCard("Web site", ch.ticimax || ch.ideasoft || { quantity: 0, revenue: 0 }),
       kpiCard("Trendyol", ch.trendyol || { quantity: 0, revenue: 0 }),
       kpiCard("Toplam", report.total || { quantity: 0, revenue: 0 }),
     ].join("");
@@ -233,7 +234,7 @@ async function refreshRemote() {
     { method: "POST" },
   );
   const report = await loadLocal();
-  const site = (result && result.ideasoft) || {};
+  const site = (result && (result.ticimax || result.ideasoft)) || {};
   const trendyol = (result && result.trendyol) || {};
   const added = Number(site.sales || 0) + Number(trendyol.sales || 0);
   const sold = report && report.total ? Number(report.total.quantity || 0) : 0;

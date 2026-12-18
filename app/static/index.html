@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Leopar Kasa</title>
     <link rel="icon" href="/static/logo.png?v=2" type="image/png" />
-    <link rel="stylesheet" href="/static/css/pos.css?v=10" />
+    <link rel="stylesheet" href="/static/css/pos.css?v=33" />
   </head>
   <body class="is-locked">
     <header class="topbar">
@@ -16,7 +16,9 @@
       />
       <nav class="nav">
         <a class="nav-link is-active" href="/">Kasa</a>
+        <a class="nav-link" href="/stok">Stok</a>
         <a class="nav-link" href="/rapor">Rapor</a>
+        <a class="nav-link" href="/etiket">Etiket</a>
         <div class="nav-notify" id="nav-notify" hidden>
           <button type="button" id="nav-alert" class="nav-alert" aria-label="Yeni sipariş bildirimi">
             <span id="nav-alert-count">0</span>
@@ -60,13 +62,35 @@
               maxlength="50"
             />
           </label>
-          <button class="btn btn-primary" type="submit">Ürünü getir</button>
+          <button class="btn btn-primary" type="submit">Sepete ekle</button>
         </form>
+
+        <aside id="cart" class="panel cart" hidden>
+          <div class="cart-head">
+            <div>
+              <h2>Sepet</h2>
+              <p id="cart-summary" class="lede"></p>
+            </div>
+            <button id="btn-checkout" class="btn btn-primary" type="button">
+              Satışı tamamla
+            </button>
+          </div>
+          <div id="cart-lines" class="cart-lines"></div>
+          <div class="cart-foot">
+            <div>
+              <p id="cart-discount-note" class="lede" hidden></p>
+              <strong id="cart-total"></strong>
+            </div>
+            <button id="btn-cart-clear" class="btn btn-secondary" type="button">
+              Sepeti sil
+            </button>
+          </div>
+        </aside>
 
         <p id="notice" class="flash" hidden></p>
 
         <article id="empty" class="panel empty">
-          <p>Barkodu okutunca ürün adı, beden, renk ve stok burada görünür.</p>
+          <p>Barkodu okutunca ürün sepete eklenir. Birden fazla ürün okutup toplamı görün, sonra satışı tamamlayın.</p>
         </article>
 
         <article id="product" class="product" hidden>
@@ -97,7 +121,7 @@
               <span id="product-code"></span>
             </p>
             <div class="actions">
-              <button id="btn-sale" class="btn btn-primary" type="button">Satış</button>
+              <button id="btn-sale" class="btn btn-primary" type="button">Sepete ekle</button>
               <button id="btn-return" class="btn btn-secondary" type="button">İade</button>
             </div>
           </section>
@@ -105,9 +129,7 @@
           <section class="panel family">
             <div class="family-head">
               <h3>Tüm renk ve bedenler</h3>
-              <button id="btn-save-family" class="btn btn-secondary" type="button">
-                Stokları kaydet
-              </button>
+              <a class="btn btn-secondary" href="/stok">Stok düzenle</a>
             </div>
             <div id="family-body" class="family-body"></div>
           </section>
@@ -117,6 +139,6 @@
 
     <div id="order-toasts" class="order-toasts" aria-live="polite"></div>
     <script src="/static/js/order-alerts.js?v=5"></script>
-    <script src="/static/js/pos.js?v=7"></script>
+    <script src="/static/js/pos.js?v=14"></script>
   </body>
 </html>

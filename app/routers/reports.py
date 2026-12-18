@@ -10,9 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import SaleEvent
 from app.security import require_pos_api_key
-from app.services.ideasoft_orders import ingest_ideasoft_orders
+from app.config import get_settings
+from app.services.ecommerce_orders import ingest_ticimax_orders
 from app.services.sales_ledger import (
     CHANNEL_SITE,
+    CHANNEL_SITE_LEGACY,
     CHANNEL_STORE,
     CHANNEL_TRENDYOL,
     KIND_SALE,
@@ -30,7 +32,8 @@ router = APIRouter(
 )
 
 _CHANNELS = (CHANNEL_STORE, CHANNEL_SITE, CHANNEL_TRENDYOL)
-_REMOTE = (CHANNEL_SITE, CHANNEL_TRENDYOL)
+_SITE_CHANNELS = (CHANNEL_SITE, CHANNEL_SITE_LEGACY)
+_REMOTE = (CHANNEL_SITE, CHANNEL_SITE_LEGACY, CHANNEL_TRENDYOL)
 _MAX_RANGE_DAYS = 366
 
 
@@ -181,7 +184,10 @@ async def daily_report(
     events: list[EventRow] = []
     for event in rows:
         qty, total = _signed(event)
-        bucket = channels.get(event.channel)
+        channel_key = (
+            CHANNEL_SITE if event.channel in _SITE_CHANNELS else event.channel
+        )
+        bucket = channels.get(channel_key)
         if bucket is not None:
             bucket.quantity += qty
             bucket.revenue = money(bucket.revenue + total)
@@ -197,6 +203,7 @@ async def daily_report(
         qty_field = {
             CHANNEL_STORE: "magaza_qty",
             CHANNEL_SITE: "ideasoft_qty",
+            CHANNEL_SITE_LEGACY: "ideasoft_qty",
             CHANNEL_TRENDYOL: "trendyol_qty",
         }.get(event.channel)
         if qty_field:
@@ -204,7 +211,7 @@ async def daily_report(
         events.append(
             EventRow(
                 occurred_at=event.occurred_at,
-                channel=event.channel,
+                channel=channel_key,
                 kind=event.kind,
                 product_name=event.product_name,
                 barcode=event.barcode,
@@ -291,7 +298,7 @@ async def order_alerts(
         today=today.isoformat(),
         latest_id=int(latest or 0),
         today_count=len(today_rows),
-        ideasoft_count=sum(1 for row in today_rows if row.channel == CHANNEL_SITE),
+        ideasoft_count=sum(1 for row in today_rows if row.channel in _SITE_CHANNELS),
         trendyol_count=sum(1 for row in today_rows if row.channel == CHANNEL_TRENDYOL),
         new_events=[_to_alert(row) for row in new_rows],
     )
@@ -302,10 +309,13 @@ async def refresh_remote_orders(
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
 ) -> dict[str, dict[str, int]]:
-    site = await ingest_ideasoft_orders()
+    site: dict[str, int] = {}
+    if get_settings().ticimax_enabled:
+        site = await ingest_ticimax_orders()
     if start is None and end is None:
         trendyol = await ingest_trendyol_orders()
     else:
         range_start, range_end = _resolve_range(None, start, end)
         trendyol = await ingest_trendyol_orders(start=range_start, end=range_end)
-    return {"ideasoft": site, "trendyol": trendyol}
+    # Keep legacy "ideasoft" key so older report UI still reads site ingest counts.
+    return {"ticimax": site, "ideasoft": site, "trendyol": trendyol}
