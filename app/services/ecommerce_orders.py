@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from datetime import timedelta
-from typing import Any
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -334,15 +333,3 @@ async def _ingest_order(
         )
 
     return sales, trendyol_codes
-
-
-def empty_ingest_stats() -> dict[str, Any]:
-    return {
-        "seen": 0,
-        "skipped_no_stock": 0,
-        "ingested": 0,
-        "marked": 0,
-        "sales": 0,
-        "returns": 0,
-        "skipped": 0,
-    }

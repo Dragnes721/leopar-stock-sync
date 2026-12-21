@@ -11,9 +11,15 @@ __pycache__
 .idea
 .vscode
 .env
+.cache
+logs
+backups
+reports
 *.dump
 *.sql
 *.xlsx
+_ty_orders.json
+Untitled
 data
 docs
 agent-transcripts

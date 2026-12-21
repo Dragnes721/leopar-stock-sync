@@ -20,10 +20,6 @@ def in_push_cooldown(
     return (current - stamp).total_seconds() < cooldown_seconds
 
 
-def pull_may_mutate_stock(*, pending_push: bool, cooldown: bool) -> bool:
-    return not pending_push and not cooldown
-
-
 def channel_pull_blocked(
     *,
     pending_push: bool,

@@ -3,6 +3,9 @@
 backups/
 *.dump
 logs/
+reports/
+_ty_orders.json
+Untitled
 Tüm-ürünler.xlsx
 *.xlsx
 !docs/**/*.xlsx
