@@ -134,9 +134,10 @@ async def _poll_orders() -> None:
             if get_settings().ticimax_enabled:
                 site = await ingest_ticimax_orders()
             trendyol = await ingest_trendyol_orders()
-            if site.get("sales") or site.get("returns") or trendyol.get("sales") or trendyol.get("returns"):
+            if site.get("ingested") or site.get("sales") or site.get("returns") or trendyol.get("sales") or trendyol.get("returns"):
                 logger.info(
-                    "Order ingest ticimax sales=%s returns=%s trendyol sales=%s returns=%s",
+                    "Order ingest ticimax ingested=%s sales=%s returns=%s trendyol sales=%s returns=%s",
+                    site.get("ingested"),
                     site.get("sales"),
                     site.get("returns"),
                     trendyol.get("sales"),

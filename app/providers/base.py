@@ -63,5 +63,9 @@ class EcommerceProvider(ABC):
         """EntegrasyonAktarildi=0 siparişler. Kalemler barkod zorunlu."""
 
     @abstractmethod
+    async def get_order_by_id(self, order_id: str) -> OrderDTO | None:
+        """Tek SiparisID. İptal/iade doğrulaması için."""
+
+    @abstractmethod
     async def mark_order_exported(self, order_id: str) -> None:
         """İşlenen SiparisID'yi sağlayıcıda aktarıldı işaretle."""

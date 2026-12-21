@@ -16,8 +16,9 @@ Stock **to** Ticimax is quantity only. Do not set `SatisFiyati` / `IndirimliFiya
 | Product cards / names | `SelectUrun(UyeKodu, UrunFiltre, UrunSayfalama)` → `List<UrunKarti>` (`ID`, `UrunAdi`) |
 | Variations / stock | `SelectVaryasyon(UyeKodu, VaryasyonFiltre, UrunSayfalama)` |
 | Stock push | `VaryasyonGuncelle` with `StokAdedi` and `VaryasyonAyar.StokAdediGuncelle=true` (no standalone `StokAdediGuncelle` method) |
-| Pending orders | `SelectSiparis` with `EntegrasyonAktarildi=0`, `UrunGetir=true`. Do **not** send `TedarikciID=-1` (live API treats it as a supplier filter). Empty supplier result arrives as SOAP Fault `Tedarikçiye bağlı siparişler bulunamadı` → treat as `[]`. |
+| Pending orders | `SelectSiparis` with `EntegrasyonAktarildi=0`, `UrunGetir=true`, `OdemeGetir=true`, `SiparisDurumu=-1`, `OdemeDurumu=-1`, `OdemeTipi=-1`, `OdemeTamamlandi=-1`, and `SiparisTarihiBas` = last 14 days. Do **not** send `TedarikciID=-1` (live API treats it as a supplier filter). Empty result may arrive as the exact SOAP Fault `Tedarikçiye bağlı siparişler bulunamadı` → treat as `[]`. Any other Fault or transport error is raised. Ingest only `StokDustu=true` and non-cancelled orders. |
 | Mark ingested | `SetSiparisAktarildi(UyeKodu, SiparisId)` |
+| Cancel / return | After ingest, last 30 days of `sale_events` Ticimax sales without a matching `kind=return` are checked with `SelectSiparis`. If the order is cancelled, one `kind=return` row is written (`external_id` = sale id + `:return`). Stock is not changed here; `ticimax_pull` restores quantity. |
 
 Match key is **normalized barcode** (`strip`). Skip and log rows without barcode. Pushed quantity is `max(0, stock)`.
 
@@ -74,7 +75,7 @@ Every `stock_pull` writes Ticimax prices onto `variants.list_price` / `variants.
 ## Adım 3–4 kilitleri
 
 - `variants.ticimax_variation_id`: pull yazar; `push_stock` doluysa `SelectVaryasyon` atlamaz.
-- `ecommerce_orders`: yerel `stock_amount` düşümü ile aynı transaction içinde `ticimax_stock_amount` da düşer (çift düşüm yok). Ticimax outbox'a **geri push yok** (Trendyol outbox olabilir).
+- `ecommerce_orders`: `StokDustu=true` siparişte yerel `stock_amount` ve `ticimax_stock_amount` canlı Ticimax `StokAdedi` hedefine hizalanır; `ticimax_pull` aynı düşümü önceden uyguladıysa ikinci kez düşülmez. Ticimax outbox'a **geri push yok** (Trendyol outbox olabilir). `StokDustu!=true` ve iptal siparişler atlanır; `SetSiparisAktarildi` çağrılmaz. Aynı `SiparisID` için `sale_events` varsa stok tekrar düşmez. İptal edilen aktarılmış sipariş için tek `kind=return` yazılır; stok iadesi `ticimax_pull` işidir.
 - Outbox barkod unique UPSERT; başarılı push → `ticimax_stock_amount = pushed_qty`. Pull, **pending** (not dead) outbox barkodlarına delta uygulamaz.
 - İlk kurulum: `ticimax_stock_amount IS NULL` → hem `stock_amount` hem `ticimax_stock_amount` = remote (delta yok). UPSERT bilinmeyen barkodları oluşturur; sibling barkod/SKU ile mevcut ürüne bağlar.
 - KDV: `KdvDahil=false` ise `list_price`/`sale_price` `KdvOrani` ile brütlenir (`ROUND_HALF_UP`, 2 ondalık); DTO `tax_included=true`.

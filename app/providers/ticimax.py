@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,7 @@ def _gross_price(net_or_gross: Decimal, tax_rate: int, tax_included: bool) -> De
 logger = logging.getLogger(__name__)
 
 _PAGE_SIZE = 100
+_MAX_PAGES = 200
 _SIZE_EXACT = {"numara", "beden", "size"}
 _SIZE_HINTS = ("numara", "beden", "size", "ayak")
 _COLOR_HINTS = ("renk", "color", "colour")
@@ -57,6 +59,60 @@ _STOCK_FLAG = "StokAdediGuncelle"
 _REQUIRED_URUN = ("SelectUrun", "SelectVaryasyon", "VaryasyonGuncelle")
 _REQUIRED_SIPARIS = ("SelectSiparis", "SetSiparisAktarildi")
 _EMPTY_ORDERS_FAULT = "tedarikçiye bağlı siparişler bulunamadı"
+_ORDER_LOOKBACK_DAYS = 14
+_ISTANBUL = ZoneInfo("Europe/Istanbul")
+_CANCELLED_DURUM = 8
+
+
+def is_empty_orders_fault(exc: BaseException) -> bool:
+    """True only for the exact Ticimax empty-result Fault with -1 filters."""
+    raw = str(getattr(exc, "message", None) or exc).strip()
+    normalized = raw.casefold().rstrip(".")
+    return normalized == _EMPTY_ORDERS_FAULT
+
+
+def pending_order_filter_values(
+    *,
+    now: datetime | None = None,
+    lookback_days: int = _ORDER_LOOKBACK_DAYS,
+) -> dict[str, object]:
+    current = now or datetime.now(_ISTANBUL)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=_ISTANBUL)
+    return {
+        "EntegrasyonAktarildi": 0,
+        "IptalEdilmisUrunler": False,
+        "UrunGetir": True,
+        "OdemeGetir": True,
+        "SiparisDurumu": -1,
+        "OdemeDurumu": -1,
+        "OdemeTipi": -1,
+        "OdemeTamamlandi": -1,
+        "SiparisTarihiBas": current - timedelta(days=lookback_days),
+        "SiparisTarihiSon": current + timedelta(days=1),
+    }
+
+
+def soap_page_fingerprint(page: list[dict[str, Any]]) -> str:
+    if not page:
+        return ""
+    first = page[0]
+    last = page[-1]
+    first_id = first.get("ID", first.get("Id", first.get("Barkod", first.get("SiparisID"))))
+    last_id = last.get("ID", last.get("Id", last.get("Barkod", last.get("SiparisID"))))
+    return f"{first_id}|{last_id}|{len(page)}"
+
+
+def order_is_cancelled(*, status_code: int | None, status_text: str) -> bool:
+    if status_code == _CANCELLED_DURUM:
+        return True
+    folded = (
+        (status_text or "")
+        .replace("İ", "i")
+        .replace("I", "ı")
+        .casefold()
+    )
+    return "iptal" in folded
 
 
 class TicimaxProvider(EcommerceProvider):
@@ -243,10 +299,33 @@ class TicimaxProvider(EcommerceProvider):
         rows: list[dict[str, Any]] = []
         start = max(0, page_start)
         chunk = max(1, min(page_size, 500))
+        seen_pages: set[str] = set()
+        pages = 0
         while True:
+            pages += 1
+            if pages > _MAX_PAGES:
+                logger.warning(
+                    "SOAP %s paging stopped at max_pages=%s start=%s collected=%s",
+                    operation,
+                    _MAX_PAGES,
+                    start,
+                    len(rows),
+                )
+                return rows
             sayfa = self._paging(client, sayfalama_type, start, chunk)
             raw = await self._call(client, operation, self._uye_kodu(), filtre, sayfa)
             page = [item for item in as_list(serialize(raw), *unwrap) if isinstance(item, dict)]
+            fingerprint = soap_page_fingerprint(page)
+            if fingerprint and fingerprint in seen_pages:
+                logger.warning(
+                    "SOAP %s paging repeated page fingerprint=%s start=%s; stopping",
+                    operation,
+                    fingerprint,
+                    start,
+                )
+                return rows
+            if fingerprint:
+                seen_pages.add(fingerprint)
             rows.extend(page)
             if max_records is not None and len(rows) >= max_records:
                 return rows[:max_records]
@@ -447,6 +526,45 @@ class TicimaxProvider(EcommerceProvider):
     async def list_pending_orders(self) -> list[OrderDTO]:
         return await self._list_orders(entegrasyon_aktarildi=0)
 
+    async def get_order_by_id(self, order_id: str) -> OrderDTO | None:
+        siparis_id = as_int(order_id)
+        if siparis_id is None:
+            return None
+        _urun, siparis = self._require_clients()
+        mapping = pending_order_filter_values(lookback_days=30)
+        mapping["EntegrasyonAktarildi"] = -1
+        mapping["SiparisID"] = siparis_id
+        filtre = self._make(siparis, "WebSiparisFiltre", mapping)
+        try:
+            rows = await self._paged(
+                siparis,
+                "SelectSiparis",
+                filtre=filtre,
+                sayfalama_type="WebSiparisSayfalama",
+                page_start=0,
+                page_size=_PAGE_SIZE,
+                unwrap=("WebSiparis",),
+                max_records=20,
+            )
+        except Fault as exc:
+            if is_empty_orders_fault(exc):
+                logger.warning(
+                    "SelectSiparis empty-result fault siparis=%s: %s",
+                    siparis_id,
+                    exc,
+                )
+                return None
+            logger.error("SelectSiparis SOAP Fault siparis=%s: %s", siparis_id, exc)
+            raise
+        except Exception:
+            logger.exception("SelectSiparis connection/API error siparis=%s", siparis_id)
+            raise
+        for row in rows:
+            order = self._map_order(row)
+            if order is not None and order.external_id == str(siparis_id):
+                return order
+        return None
+
     async def _list_orders(
         self,
         *,
@@ -454,15 +572,9 @@ class TicimaxProvider(EcommerceProvider):
         max_records: int | None = None,
     ) -> list[OrderDTO]:
         _urun, siparis = self._require_clients()
-        filtre = self._make(
-            siparis,
-            "WebSiparisFiltre",
-            {
-                "EntegrasyonAktarildi": entegrasyon_aktarildi,
-                "IptalEdilmisUrunler": False,
-                "UrunGetir": True,
-            },
-        )
+        mapping = pending_order_filter_values()
+        mapping["EntegrasyonAktarildi"] = entegrasyon_aktarildi
+        filtre = self._make(siparis, "WebSiparisFiltre", mapping)
         try:
             rows = await self._paged(
                 siparis,
@@ -475,12 +587,15 @@ class TicimaxProvider(EcommerceProvider):
                 max_records=max_records,
             )
         except Fault as exc:
-            # Live SOAP (EntegrasyonAktarildi=-1, TedarikciID omitted) still returns
-            # this fault when the üye kodu is supplier-scoped and has no orders.
-            # Not a silent filter bug — envelope was verified without TedarikciID.
-            if _EMPTY_ORDERS_FAULT in str(exc).casefold():
-                logger.warning("SelectSiparis supplier-empty fault: %s", exc)
+            # -1 status filters can still surface this exact Fault when the
+            # supplier-scoped üye kodu has zero matching orders.
+            if is_empty_orders_fault(exc):
+                logger.warning("SelectSiparis empty-result fault: %s", exc)
                 return []
+            logger.error("SelectSiparis SOAP Fault: %s", exc)
+            raise
+        except Exception:
+            logger.exception("SelectSiparis connection/API error")
             raise
         mapped: list[OrderDTO] = []
         for row in rows:
@@ -601,6 +716,18 @@ class TicimaxProvider(EcommerceProvider):
             occurred_at = occurred if occurred.tzinfo else occurred.replace(tzinfo=timezone.utc)
         else:
             occurred_at = datetime.now(timezone.utc)
+        status_code = as_int(pick(row, "Durum", "SiparisDurumu"))
+        status_text = as_str(pick(row, "SiparisDurumu"))
+        payment_type = as_int(pick(row, "OdemeTipi"))
+        payment_approved = as_int(pick(row, "Onaylandi"))
+        for pay in as_list(pick(row, "Odemeler"), "WebSiparisOdeme"):
+            if not isinstance(pay, dict):
+                continue
+            if payment_type is None:
+                payment_type = as_int(pick(pay, "OdemeTipi"))
+            if payment_approved is None:
+                payment_approved = as_int(pick(pay, "Onaylandi"))
+            break
         items: list[OrderItemDTO] = []
         for item in as_list(pick(row, "Urunler"), "WebSiparisUrun"):
             if not isinstance(item, dict):
@@ -626,6 +753,12 @@ class TicimaxProvider(EcommerceProvider):
             occurred_at=occurred_at,
             items=items,
             order_ref=as_str(pick(row, "SiparisKodu", "SiparisNo")) or str(order_id),
+            stock_dropped=as_bool(pick(row, "StokDustu"), False),
+            cancelled=order_is_cancelled(status_code=status_code, status_text=status_text),
+            status_code=status_code,
+            status_text=status_text,
+            payment_type=payment_type,
+            payment_approved=payment_approved,
         )
 
 

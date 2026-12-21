@@ -97,3 +97,9 @@ class OrderDTO(BaseModel):
     occurred_at: datetime
     items: list[OrderItemDTO] = Field(default_factory=list)
     order_ref: str | None = None
+    stock_dropped: bool = False
+    cancelled: bool = False
+    status_code: int | None = None
+    status_text: str = ""
+    payment_type: int | None = None
+    payment_approved: int | None = None
