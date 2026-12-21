@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 from app.providers.dto import ProductCardDTO, VariationDTO
 from app.services.stock_echo import channel_pull_blocked, in_push_cooldown
 from app.services.ticimax_pull import CatalogBundle, apply_ticimax_catalog
-from app.services.trendyol_orders import apply_trendyol_order_stock
+from app.services.trendyol_orders import _ingest_package, apply_trendyol_order_stock
 from app.services.trendyol_pull import apply_trendyol_stock_deltas
 
 
@@ -201,6 +201,101 @@ class MarketplaceEchoGuardTests(unittest.IsolatedAsyncioTestCase):
         enqueue.assert_not_called()
         self.assertEqual(stats.skipped_pending_push, 1)
         self.assertEqual(stats.applied, 0)
+
+    async def test_cancel_without_prior_sale_does_not_restore_stock(self) -> None:
+        variant = SimpleNamespace(
+            barcode=BARCODE,
+            variant_code=SKU,
+            stock_amount=1,
+            trendyol_stock_amount=1,
+            size="40",
+            color="",
+        )
+        package = {
+            "status": "Cancelled",
+            "orderDate": 1_766_300_000_000,
+            "orderNumber": "TY-CANCEL-NOSALE",
+            "lines": [
+                {
+                    "lineId": 9001,
+                    "quantity": 1,
+                    "barcode": BARCODE,
+                    "stockCode": SKU,
+                    "productName": "CRL1007",
+                    "orderLineItemStatusName": "Cancelled",
+                }
+            ],
+        }
+        record = AsyncMock(return_value=True)
+        apply_stock = AsyncMock()
+        with (
+            patch(
+                "app.services.trendyol_orders._variant_lookup",
+                AsyncMock(return_value=variant),
+            ),
+            patch(
+                "app.services.trendyol_orders.sale_exists",
+                AsyncMock(return_value=False),
+            ),
+            patch("app.services.trendyol_orders.record_event", record),
+            patch(
+                "app.services.trendyol_orders._apply_order_stock_and_enqueue",
+                apply_stock,
+            ),
+        ):
+            added = await _ingest_package(AsyncMock(), package)
+        self.assertEqual(added["sales"], 0)
+        self.assertEqual(added["returns"], 0)
+        self.assertEqual(variant.stock_amount, 1)
+        record.assert_not_called()
+        apply_stock.assert_not_called()
+
+    async def test_cancel_after_local_sale_restores_once(self) -> None:
+        variant = SimpleNamespace(
+            barcode=BARCODE,
+            variant_code=SKU,
+            stock_amount=0,
+            trendyol_stock_amount=0,
+            size="40",
+            color="",
+        )
+        package = {
+            "status": "Cancelled",
+            "orderDate": 1_766_300_000_000,
+            "orderNumber": "TY-CANCEL-SALE",
+            "lines": [
+                {
+                    "lineId": 9002,
+                    "quantity": 1,
+                    "barcode": BARCODE,
+                    "stockCode": SKU,
+                    "productName": "CRL1007",
+                    "orderLineItemStatusName": "Cancelled",
+                }
+            ],
+        }
+        record = AsyncMock(return_value=True)
+        apply_stock = AsyncMock()
+        with (
+            patch(
+                "app.services.trendyol_orders._variant_lookup",
+                AsyncMock(return_value=variant),
+            ),
+            patch(
+                "app.services.trendyol_orders.sale_exists",
+                AsyncMock(return_value=True),
+            ),
+            patch("app.services.trendyol_orders.record_event", record),
+            patch(
+                "app.services.trendyol_orders._apply_order_stock_and_enqueue",
+                apply_stock,
+            ),
+        ):
+            added = await _ingest_package(AsyncMock(), package)
+        self.assertEqual(added["returns"], 1)
+        record.assert_awaited()
+        apply_stock.assert_awaited_once()
+        self.assertTrue(apply_stock.await_args.kwargs["restore"])
 
     def test_order_stock_sale_and_cancel_are_symmetric(self) -> None:
         variant = SimpleNamespace(stock_amount=1, trendyol_stock_amount=1)

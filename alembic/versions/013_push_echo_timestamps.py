@@ -7,7 +7,6 @@ Create Date: 2026-12-21
 
 from typing import Sequence, Union
 
-import sqlalchemy as sa
 from alembic import op
 
 revision: str = "013"
@@ -17,16 +16,16 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "variants",
-        sa.Column("ticimax_pushed_at", sa.DateTime(timezone=True), nullable=True),
+    op.execute(
+        "ALTER TABLE variants "
+        "ADD COLUMN IF NOT EXISTS ticimax_pushed_at TIMESTAMPTZ"
     )
-    op.add_column(
-        "variants",
-        sa.Column("trendyol_pushed_at", sa.DateTime(timezone=True), nullable=True),
+    op.execute(
+        "ALTER TABLE variants "
+        "ADD COLUMN IF NOT EXISTS trendyol_pushed_at TIMESTAMPTZ"
     )
 
 
 def downgrade() -> None:
-    op.drop_column("variants", "trendyol_pushed_at")
-    op.drop_column("variants", "ticimax_pushed_at")
+    op.execute("ALTER TABLE variants DROP COLUMN IF EXISTS trendyol_pushed_at")
+    op.execute("ALTER TABLE variants DROP COLUMN IF EXISTS ticimax_pushed_at")
