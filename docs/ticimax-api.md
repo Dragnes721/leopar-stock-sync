@@ -76,7 +76,7 @@ Every `stock_pull` writes Ticimax prices onto `variants.list_price` / `variants.
 
 - `variants.ticimax_variation_id`: pull yazar; `push_stock` doluysa `SelectVaryasyon` atlamaz.
 - `ecommerce_orders`: `StokDustu=true` siparişte yerel `stock_amount` ve `ticimax_stock_amount` canlı Ticimax `StokAdedi` hedefine hizalanır; `ticimax_pull` aynı düşümü önceden uyguladıysa ikinci kez düşülmez. Ticimax outbox'a **geri push yok** (Trendyol outbox olabilir). `StokDustu!=true` ve iptal siparişler atlanır; `SetSiparisAktarildi` çağrılmaz. Aynı `SiparisID` için `sale_events` varsa stok tekrar düşmez. İptal edilen aktarılmış sipariş için tek `kind=return` yazılır; stok iadesi `ticimax_pull` işidir.
-- Outbox barkod unique UPSERT; başarılı push → `ticimax_stock_amount = pushed_qty`. Pull, **pending** (not dead) outbox barkodlarına delta uygulamaz.
+- Outbox barkod unique UPSERT; başarılı push → `ticimax_stock_amount = pushed_qty` ve `ticimax_pushed_at`. Pull, **pending** (not dead) outbox barkodlarına ve `TICIMAX_PULL_COOLDOWN_SECONDS` (varsayılan 60) içindeki son başarılı push'a delta uygulamaz; bu pencerede `ticimax_stock_amount` eski remote ile güncellenmez.
 - İlk kurulum: `ticimax_stock_amount IS NULL` → hem `stock_amount` hem `ticimax_stock_amount` = remote (delta yok). UPSERT bilinmeyen barkodları oluşturur; sibling barkod/SKU ile mevcut ürüne bağlar.
 - KDV: `KdvDahil=false` ise `list_price`/`sale_price` `KdvOrani` ile brütlenir (`ROUND_HALF_UP`, 2 ondalık); DTO `tax_included=true`.
 - Etiket fiyatı yerel DB (`variants.list_price` / `sale_price` ← pull); canlı SOAP yok. İsteğe bağlı yenileme Adım 5.

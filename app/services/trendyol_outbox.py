@@ -190,6 +190,7 @@ async def _ack_outbox(variant_code: str, result: PushResult) -> bool:
 
             if result.ok and variant.stock_amount == result.amount_pushed:
                 variant.trendyol_stock_amount = result.amount_pushed
+                variant.trendyol_pushed_at = now
                 await db.delete(row)
                 return True
 

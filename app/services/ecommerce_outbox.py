@@ -366,6 +366,7 @@ async def _ack_outbox(barcode: str, result: PushResult) -> bool:
 
             if result.ok and variant.stock_amount == result.amount_pushed:
                 variant.ticimax_stock_amount = result.amount_pushed
+                variant.ticimax_pushed_at = now
                 await db.delete(row)
                 return True
 

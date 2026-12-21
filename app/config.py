@@ -35,6 +35,14 @@ class Settings(BaseSettings):
         default=60,
         validation_alias="TRENDYOL_PULL_INTERVAL_SECONDS",
     )
+    trendyol_pull_overwrite_stock: bool = Field(
+        default=False,
+        validation_alias="TRENDYOL_PULL_OVERWRITE_STOCK",
+    )
+    trendyol_pull_cooldown_seconds: int = Field(
+        default=300,
+        validation_alias="TRENDYOL_PULL_COOLDOWN_SECONDS",
+    )
 
     ticimax_domain: str = Field(
         default="",
@@ -47,6 +55,10 @@ class Settings(BaseSettings):
     ticimax_pull_interval_seconds: int = Field(
         default=60,
         validation_alias="TICIMAX_PULL_INTERVAL_SECONDS",
+    )
+    ticimax_pull_cooldown_seconds: int = Field(
+        default=60,
+        validation_alias="TICIMAX_PULL_COOLDOWN_SECONDS",
     )
     ticimax_soap_timeout_seconds: float = Field(
         default=30.0,

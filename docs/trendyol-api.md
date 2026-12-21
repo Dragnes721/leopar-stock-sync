@@ -39,7 +39,7 @@ Leopar syncs **quantity**, never `salePrice` / `listPrice`.
 | Push | `POST /inventory/sellers/{sellerId}/products/price-and-inventory` | `{"items":[{"barcode","quantity"}]}`. Max 1000 items, max 20_000 qty. Identical body cannot be repeated within 15 minutes — only send changed stock. Then poll `GET .../batch-requests/{batchRequestId}`. |
 | Pull | `GET /product/sellers/{sellerId}/products/approved/inventory-and-price` | Match local variants by **barcode**. Page size max 100. `page * size` max 10_000. |
 
-Inbound pull records a baseline on first sighting, then applies deltas (sale / return / cancel). Pending Trendyol outbox rows skip inbound for that SKU.
+Default `TRENDYOL_PULL_OVERWRITE_STOCK=false`: inbound pull may baseline `trendyol_stock_amount` and never overwrites POS `stock_amount` or enqueues Ticimax. Trendyol sale/cancel quantity is applied by `trendyol_orders` (idempotent `sale_events`). Legacy overwrite (`true`) still applies marketplace deltas, but pending/in-flight outbox rows and `TRENDYOL_PULL_COOLDOWN_SECONDS` (default 300) block POS mutation after a push.
 
 ## Rate limits ([official table](https://developers.trendyol.com/docs/1-servis-limitleri))
 

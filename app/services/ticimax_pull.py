@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.database import async_session_factory
 from app.models import Product, Variant
 from app.providers.dto import ProductCardDTO, VariationDTO, normalize_barcode
@@ -17,6 +19,7 @@ from app.providers.runtime import get_ecommerce_provider
 from app.providers.ticimax import TicimaxProvider
 from app.services.ecommerce_outbox import pending_ecommerce_barcodes
 from app.services.pos_display import resolve_variant_color
+from app.services.stock_echo import channel_pull_blocked
 from app.services.trendyol_outbox import enqueue_trendyol_push, process_due_trendyol_outbox
 
 logger = logging.getLogger(__name__)
@@ -398,6 +401,8 @@ async def apply_ticimax_catalog(
         skipped_no_barcode_samples=list(bundle.skipped_no_barcode_samples[:10]),
     )
     pending = await pending_ecommerce_barcodes(db)
+    settings = get_settings()
+    now = datetime.now(UTC)
 
     # Enrich card sibling barcodes from this pull (SelectUrun may omit nested Varyasyonlar).
     for variation in bundle.variations:
@@ -569,7 +574,12 @@ async def apply_ticimax_catalog(
         # Price sync every pull (etiket reads DB; no live SOAP).
         _apply_variant_prices(variant, variation)
 
-        if barcode in pending:
+        if channel_pull_blocked(
+            pending_push=barcode in pending,
+            pushed_at=getattr(variant, "ticimax_pushed_at", None),
+            cooldown_seconds=settings.ticimax_pull_cooldown_seconds,
+            now=now,
+        ):
             stats.skipped_pending_push += 1
             continue
 

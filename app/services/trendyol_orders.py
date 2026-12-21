@@ -10,6 +10,10 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.database import async_session_factory
 from app.models import Variant
+from app.services.ecommerce_outbox import (
+    enqueue_ecommerce_push,
+    process_due_ecommerce_outbox,
+)
 from app.services.sales_ledger import (
     CHANNEL_TRENDYOL,
     KIND_RETURN,
@@ -20,6 +24,10 @@ from app.services.sales_ledger import (
     sale_exists,
 )
 from app.services.trendyol_client import _HTTP_TIMEOUT, _send
+from app.services.trendyol_outbox import (
+    enqueue_trendyol_push,
+    process_due_trendyol_outbox,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,18 +55,65 @@ def _ms_to_dt(value: Any) -> datetime | None:
     return datetime.fromtimestamp(ms / 1000, tz=ISTANBUL)
 
 
-async def _variant_lookup(db, barcode: str, sku: str) -> Variant | None:
+def apply_trendyol_order_stock(variant: Variant, qty: int, *, restore: bool) -> bool:
+    """Idempotent caller must invoke this only on first sale/return insert."""
+    qty = max(0, int(qty))
+    if qty <= 0:
+        return False
+    previous = variant.stock_amount
+    if restore:
+        variant.stock_amount = variant.stock_amount + qty
+        if variant.trendyol_stock_amount is not None:
+            variant.trendyol_stock_amount = variant.trendyol_stock_amount + qty
+    else:
+        variant.stock_amount = max(0, variant.stock_amount - qty)
+        if variant.trendyol_stock_amount is not None:
+            variant.trendyol_stock_amount = max(0, variant.trendyol_stock_amount - qty)
+    return variant.stock_amount != previous
+
+
+async def _variant_lookup(db, barcode: str, sku: str, *, for_update: bool = False) -> Variant | None:
     if barcode:
-        row = (
-            await db.execute(select(Variant).where(Variant.barcode == barcode))
-        ).scalar_one_or_none()
+        stmt = select(Variant).where(Variant.barcode == barcode)
+        if for_update:
+            stmt = stmt.with_for_update()
+        row = (await db.execute(stmt)).scalar_one_or_none()
         if row is not None:
             return row
     if sku:
-        return (
-            await db.execute(select(Variant).where(Variant.variant_code == sku))
-        ).scalar_one_or_none()
+        stmt = select(Variant).where(Variant.variant_code == sku)
+        if for_update:
+            stmt = stmt.with_for_update()
+        return (await db.execute(stmt)).scalar_one_or_none()
     return None
+
+
+async def _apply_order_stock_and_enqueue(
+    db,
+    variant: Variant | None,
+    qty: int,
+    *,
+    restore: bool,
+    order_number: str,
+) -> None:
+    if variant is None:
+        return
+    if get_settings().trendyol_pull_overwrite_stock:
+        return
+    changed = apply_trendyol_order_stock(variant, qty, restore=restore)
+    if not changed:
+        return
+    await enqueue_ecommerce_push(db, variant.barcode)
+    await enqueue_trendyol_push(db, variant.variant_code)
+    logger.info(
+        "Trendyol order stock %s barcode=%s qty=%s local=%s trendyol=%s order=%s",
+        "restore" if restore else "deduct",
+        variant.barcode,
+        qty,
+        variant.stock_amount,
+        variant.trendyol_stock_amount,
+        order_number,
+    )
 
 
 def _ms(value: datetime) -> int:
@@ -118,6 +173,9 @@ async def ingest_trendyol_orders(
         stats["returns"],
         len(windows),
     )
+    if stats["sales"] or stats["returns"]:
+        await process_due_ecommerce_outbox()
+        await process_due_trendyol_outbox()
     return stats
 
 
@@ -193,7 +251,7 @@ async def _ingest_package(db, package: dict[str, Any]) -> dict[str, int]:
         sku = str(line.get("stockCode") or "").strip()
         name = str(line.get("productName") or sku or barcode or "Ürün")
         unit = money(line.get("lineUnitPrice") or line.get("lineGrossAmount"))
-        variant = await _variant_lookup(db, barcode, sku)
+        variant = await _variant_lookup(db, barcode, sku, for_update=True)
         common = dict(
             occurred_at=occurred,
             barcode=barcode or (variant.barcode if variant else "-"),
@@ -215,6 +273,13 @@ async def _ingest_package(db, package: dict[str, Any]) -> dict[str, int]:
                 **common,
             ):
                 added["sales"] += 1
+                await _apply_order_stock_and_enqueue(
+                    db,
+                    variant,
+                    qty,
+                    restore=False,
+                    order_number=order_number,
+                )
         elif cancelled and await sale_exists(db, CHANNEL_TRENDYOL, sale_id):
             if await record_event(
                 db,
@@ -224,4 +289,11 @@ async def _ingest_package(db, package: dict[str, Any]) -> dict[str, int]:
                 **common,
             ):
                 added["returns"] += 1
+                await _apply_order_stock_and_enqueue(
+                    db,
+                    variant,
+                    qty,
+                    restore=True,
+                    order_number=order_number,
+                )
     return added

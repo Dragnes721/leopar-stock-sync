@@ -108,6 +108,14 @@ class Variant(Base):
     ticimax_stock_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
     ticimax_variation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     trendyol_stock_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ticimax_pushed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    trendyol_pushed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     list_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     sale_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -139,7 +147,8 @@ class EcommercePushOutbox(Base):
     One row per normalized barcode. POS commits the local change and this row
     in the same transaction; a background worker retries until Ticimax accepts
     the current local stock_amount. Successful push also writes
-    variants.ticimax_stock_amount = pushed_qty (echo / double-drop guard).
+    variants.ticimax_stock_amount = pushed_qty and ticimax_pushed_at
+    (echo / stale-read guard).
     """
 
     __tablename__ = "ecommerce_push_outbox"
