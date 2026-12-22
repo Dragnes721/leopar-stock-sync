@@ -323,6 +323,7 @@ async def catalog_products(
             func.coalesce(totals_sq.c.variant_count, 0),
         )
         .outerjoin(totals_sq, totals_sq.c.product_id == Product.id)
+        .where(Product.is_active.is_(True))
         .order_by(Product.name)
     )
     text = q.strip()
@@ -352,7 +353,7 @@ async def catalog_products(
     elif stock == "out":
         stmt = stmt.where(total_expr <= 0)
 
-    rows = list((await db.execute(stmt.limit(250))).all())
+    rows = list((await db.execute(stmt.limit(500))).all())
     return [
         CatalogProductRow(
             id=product.id,
@@ -403,7 +404,7 @@ async def catalog_product(
 ) -> CatalogProductDetail:
     """Product + all sizes from local DB only (no live SOAP)."""
     product = await db.get(Product, product_id)
-    if product is None:
+    if product is None or not product.is_active:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Ürün bulunamadı",
@@ -437,7 +438,7 @@ async def refresh_catalog_prices(
         )
 
     product = await db.get(Product, product_id)
-    if product is None:
+    if product is None or not product.is_active:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Ürün bulunamadı",
@@ -525,7 +526,7 @@ async def update_manual_stock(
         )
 
     product = await db.get(Product, payload.product_id)
-    if product is None:
+    if product is None or not product.is_active:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Ürün bulunamadı",

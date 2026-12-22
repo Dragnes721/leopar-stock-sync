@@ -1,4 +1,4 @@
-"""Ticimax catalog/stock pull: UPSERT + first-seen baseline + pending-outbox skip."""
+"""Ticimax stock pull for known barcodes. New cards are imported by catalog sync."""
 
 from __future__ import annotations
 
@@ -427,7 +427,6 @@ async def apply_ticimax_catalog(
 
     variants = list((await db.execute(select(Variant).with_for_update())).scalars())
     by_barcode = {normalize_barcode(v.barcode): v for v in variants}
-    used_variant_codes = {v.variant_code for v in variants if v.variant_code}
 
     for variation in bundle.variations:
         barcode = normalize_barcode(variation.barcode)
@@ -460,49 +459,8 @@ async def apply_ticimax_catalog(
 
         variant = by_barcode.get(barcode)
         if variant is None:
-            product, origin = await _get_or_create_product(
-                db,
-                card=card,
-                variation=variation,
-                by_card_id=by_card_id,
-                by_stock_code=by_stock_code,
-                by_barcode=by_barcode,
-                by_product_id=by_product_id,
-            )
-            if origin == "linked":
-                stats.linked_existing += 1
-            elif origin == "created":
-                stats.products_created += 1
-            stock_code = product.stock_code
-            variant_code = _unique_variant_code(
-                stock_code,
-                variation,
-                barcode=barcode,
-                used_codes=used_variant_codes,
-            )
-            used_variant_codes.add(variant_code)
-
-            variant = Variant(
-                product_id=product.id,
-                variant_code=variant_code,
-                barcode=barcode,
-                size=variation.size or "-",
-                color=_resolved_color(variation, card, product),
-                stock_amount=remote,
-                ticimax_stock_amount=remote,
-                ticimax_variation_id=variation.external_id,
-                list_price=variation.list_price.quantize(_MONEY),
-                sale_price=(
-                    variation.sale_price.quantize(_MONEY)
-                    if variation.sale_price is not None
-                    else None
-                ),
-            )
-            db.add(variant)
-            by_barcode[barcode] = variant
-            stats.upserted += 1
-            stats.baselined += 1
-            _refresh_product(product, card, variation, by_stock_code=by_stock_code)
+            # New Ticimax cards/variants are imported only by explicit catalog sync.
+            stats.missing_locally += 1
             continue
 
         product = by_product_id.get(variant.product_id)
@@ -519,15 +477,14 @@ async def apply_ticimax_catalog(
             and product.ticimax_product_card_id is not None
             and product.ticimax_product_card_id != variation.product_card_id
         ):
-            new_product, origin = await _get_or_create_product(
-                db,
-                card=card,
-                variation=variation,
-                by_card_id=by_card_id,
-                by_stock_code=by_stock_code,
-                by_barcode=by_barcode,
-                by_product_id=by_product_id,
-            )
+            new_product = by_card_id.get(variation.product_card_id)
+            if new_product is None:
+                desired = _product_stock_code(card, variation)
+                new_product = by_stock_code.get(desired)
+            if new_product is None:
+                # Color-card creation belongs to explicit catalog sync, not the 60s pull.
+                stats.missing_locally += 1
+                continue
             if new_product.id != product.id:
                 variant.product_id = new_product.id
                 stats.products_split += 1
@@ -540,10 +497,7 @@ async def apply_ticimax_catalog(
                     variation.product_card_id,
                 )
             product = new_product
-            if origin == "created":
-                stats.products_created += 1
-            elif origin == "linked":
-                stats.linked_existing += 1
+            stats.linked_existing += 1
         elif product is not None:
             if variation.product_card_id is not None and (
                 product.ticimax_product_card_id is None

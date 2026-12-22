@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Leopar Stok</title>
-    <link rel="icon" href="/static/logo.png?v=2" type="image/png" />
-    <link rel="stylesheet" href="/static/css/pos.css?v=33" />
+    <link rel="icon" href="/static/logo.png?v=3" type="image/png" />
+    <link rel="stylesheet" href="/static/css/pos.css?v=34" />
     <script>
       (function () {
         var params = new URLSearchParams(location.search);
@@ -25,7 +25,7 @@
   </head>
   <body class="stok-page">
     <header class="topbar">
-      <img class="brand-logo" src="/static/logo.png?v=2" alt="Leopar by Bronzeface" />
+      <img class="brand-logo" src="/static/logo.png?v=3" alt="Leopar by Bronzeface" />
       <nav class="nav">
         <a class="nav-link" href="/">Kasa</a>
         <a class="nav-link is-active" href="/stok">Stok</a>
@@ -71,6 +71,11 @@
       <p id="stok-notice" class="flash" hidden></p>
 
       <section class="panel catalog-panel">
+        <div class="stok-toolbar catalog-sync-bar">
+          <button id="btn-catalog-sync" class="btn btn-secondary" type="button">Siteden Yeni Ürünleri Çek</button>
+          <strong id="catalog-active-total" class="etiket-total">Aktif stok: —</strong>
+        </div>
+        <div id="catalog-sync-summary" class="sync-detail" hidden></div>
         <div class="stok-filters">
           <label class="field stok-search">
             <span>Ürün ara</span>
@@ -92,6 +97,6 @@
 
     <div id="order-toasts" class="order-toasts" aria-live="polite"></div>
     <script src="/static/js/order-alerts.js?v=5"></script>
-    <script src="/static/js/stok.js?v=1"></script>
+    <script src="/static/js/stok.js?v=2"></script>
   </body>
 </html>

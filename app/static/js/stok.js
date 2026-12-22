@@ -12,6 +12,9 @@ const syncBannerText = document.getElementById("sync-banner-text");
 const syncDetail = document.getElementById("sync-detail");
 const btnSyncDetail = document.getElementById("btn-sync-detail");
 const btnSyncRetry = document.getElementById("btn-sync-retry");
+const btnCatalogSync = document.getElementById("btn-catalog-sync");
+const catalogSyncSummary = document.getElementById("catalog-sync-summary");
+const catalogActiveTotal = document.getElementById("catalog-active-total");
 
 let searchTimer = 0;
 let currentProduct = null;
@@ -141,6 +144,10 @@ function updateSaveBar() {
 }
 
 function renderCatalogList(rows) {
+  const activeStock = rows.reduce((sum, row) => sum + (Number(row.total_stock) || 0), 0);
+  if (catalogActiveTotal) {
+    catalogActiveTotal.textContent = `Aktif stok: ${activeStock}`;
+  }
   if (!rows.length) {
     catalogList.innerHTML = `<p class="lede">Ürün bulunamadı.</p>`;
     return;
@@ -427,6 +434,80 @@ btnSyncDetail.addEventListener("click", () => {
 btnSyncRetry.addEventListener("click", () => {
   retryOutbox().catch((error) => showNotice(error.message, "error"));
 });
+
+function renderCatalogSyncSummary(report) {
+  if (!catalogSyncSummary) return;
+  const counts = report.counts || {};
+  const lines = [
+    `Yeni kart: ${counts.new_cards || 0}`,
+    `Yeni varyant: ${counts.new_variants || 0}`,
+    `Güncelleme: ${counts.updates || 0}`,
+    `Arşiv: ${counts.archives || 0}`,
+    `Pasif atlanan: ${counts.skipped_inactive || 0}`,
+    `OLD- atlanan: ${counts.skipped_old_prefix || 0}`,
+    `Barkod çakışması: ${counts.duplicate_ticimax_barcode || 0}`,
+  ];
+  const samples = []
+    .concat(report.new_cards || [])
+    .concat(report.archives || [])
+    .concat(report.duplicate_ticimax_barcode || [])
+    .slice(0, 12)
+    .map((row) => {
+      const label = row.stock_code || row.barcode || row.name || "kayıt";
+      return `<li><strong>${attr(label)}</strong> <span>${attr(row.action)} · ${attr(row.reason || "")}</span></li>`;
+    })
+    .join("");
+  catalogSyncSummary.hidden = false;
+  catalogSyncSummary.innerHTML = `
+    <p class="lede">${report.dry_run ? "Önizleme (veritabanına yazılmadı)" : "Katalog senkronu uygulandı"} · ${lines.join(" · ")}</p>
+    ${samples ? `<ul class="sync-detail-list">${samples}</ul>` : ""}
+  `;
+}
+
+async function runCatalogSync() {
+  if (!btnCatalogSync) return;
+  btnCatalogSync.disabled = true;
+  try {
+    const preview = await request("/api/v1/sync/ticimax-catalog", {
+      method: "POST",
+      body: JSON.stringify({ dry_run: true, confirm: false }),
+    });
+    renderCatalogSyncSummary(preview);
+    const counts = preview.counts || {};
+    const pending =
+      (counts.new_cards || 0) +
+      (counts.new_variants || 0) +
+      (counts.updates || 0) +
+      (counts.archives || 0);
+    if (!pending) {
+      showNotice("Sitede POS'a eklenecek yeni aktif ürün yok. Çakışmalar özette.", "ok");
+      return;
+    }
+    const ok = window.confirm(
+      `Önizleme: ${counts.new_cards || 0} yeni kart, ${counts.new_variants || 0} yeni varyant, ` +
+        `${counts.updates || 0} güncelleme, ${counts.archives || 0} arşiv. POS veritabanına yazılsın mı?`,
+    );
+    if (!ok) {
+      showNotice("Katalog senkronu yazılmadı; yalnızca önizleme gösterildi.", "ok");
+      return;
+    }
+    const applied = await request("/api/v1/sync/ticimax-catalog", {
+      method: "POST",
+      body: JSON.stringify({ dry_run: false, confirm: true }),
+    });
+    renderCatalogSyncSummary(applied);
+    await searchCatalog();
+    showNotice("Siteden yeni ürünler POS'a işlendi.", "ok");
+  } finally {
+    btnCatalogSync.disabled = false;
+  }
+}
+
+if (btnCatalogSync) {
+  btnCatalogSync.addEventListener("click", () => {
+    runCatalogSync().catch((error) => showNotice(error.message, "error"));
+  });
+}
 
 if (window.startOrderAlerts) {
   window.startOrderAlerts(request);

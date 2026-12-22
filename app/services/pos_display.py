@@ -333,6 +333,8 @@ async def load_variant_by_barcode(
     variant = (await db.execute(stmt)).scalar_one_or_none()
     if variant is None or variant.product is None:
         return None
+    if not variant.product.is_active:
+        return None
     return variant, variant.product
 
 

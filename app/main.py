@@ -47,15 +47,14 @@ async def _poll_site_stock() -> None:
             stats = await pull_ticimax_stock()
             logger.info(
                 "Ticimax pull cards=%s remote=%s baselined=%s applied=%s unchanged=%s "
-                "products_created=%s upserted=%s linked=%s skipped_pending=%s "
+                "missing_locally=%s linked=%s skipped_pending=%s "
                 "skipped_no_barcode=%s",
                 stats.remote_cards,
                 stats.remote_skus,
                 stats.baselined,
                 stats.applied,
                 stats.unchanged,
-                stats.products_created,
-                stats.upserted,
+                stats.missing_locally,
                 stats.linked_existing,
                 stats.skipped_pending_push,
                 stats.skipped_no_barcode,

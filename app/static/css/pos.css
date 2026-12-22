@@ -735,7 +735,8 @@ table.data td.num {
   display: grid;
   gap: 8px;
   margin-top: 12px;
-  max-height: 280px;
+  /* 6 catalog rows: 74px item + 8px gap */
+  max-height: calc(6 * 74px + 5 * 8px);
   overflow: auto;
 }
 
