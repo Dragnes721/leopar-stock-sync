@@ -692,11 +692,24 @@ function printStickers() {
     .shoe-label-list {
       flex: 0 1 auto;
       min-width: 0;
-      font-size: 6px;
-      font-weight: 400;
-      text-decoration: line-through;
+      position: relative;
+      display: inline-block;
+      font-size: 9px;
+      font-weight: 600;
+      text-decoration: none;
       color: #000000;
       line-height: 1.15;
+    }
+    .shoe-label-list::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      height: 0;
+      border-top: 0.18mm solid #000000;
+      transform: translateY(-50%);
+      pointer-events: none;
     }
     .shoe-label-store {
       flex: 0 0 auto;
