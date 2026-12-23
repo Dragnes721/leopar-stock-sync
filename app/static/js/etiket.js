@@ -682,7 +682,7 @@ function printStickers() {
       display: flex;
       flex-wrap: nowrap;
       align-items: baseline;
-      gap: 1mm;
+      gap: 0.7mm;
       margin: 0;
       min-width: 0;
       max-width: 100%;
@@ -694,7 +694,7 @@ function printStickers() {
       min-width: 0;
       position: relative;
       display: inline-block;
-      font-size: 12px;
+      font-size: 15px;
       font-weight: 700;
       text-decoration: none;
       color: #000000;
@@ -713,13 +713,13 @@ function printStickers() {
     }
     .shoe-label-store {
       flex: 0 0 auto;
-      font-size: 14px;
+      font-size: 17px;
       font-weight: 800;
       color: #000000;
       line-height: 1.15;
     }
     .shoe-label-prices-single .shoe-label-store {
-      font-size: 15px;
+      font-size: 18px;
     }
     .shoe-label-barcode-wrap {
       display: flex;
