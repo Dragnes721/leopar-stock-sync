@@ -694,8 +694,8 @@ function printStickers() {
       min-width: 0;
       position: relative;
       display: inline-block;
-      font-size: 9px;
-      font-weight: 600;
+      font-size: 12px;
+      font-weight: 700;
       text-decoration: none;
       color: #000000;
       line-height: 1.15;
@@ -713,13 +713,13 @@ function printStickers() {
     }
     .shoe-label-store {
       flex: 0 0 auto;
-      font-size: 11px;
+      font-size: 14px;
       font-weight: 800;
       color: #000000;
       line-height: 1.15;
     }
     .shoe-label-prices-single .shoe-label-store {
-      font-size: 12px;
+      font-size: 15px;
     }
     .shoe-label-barcode-wrap {
       display: flex;
